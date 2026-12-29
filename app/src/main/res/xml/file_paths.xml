@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Local generated PNG/WebP typewriter stickers shared via InputConnectionCompat.commitContent() -->
+    <cache-path
+        name="shared_stickers"
+        path="stickers/" />
+
+    <!-- Local bundled / cached GIF media shared via InputConnectionCompat.commitContent() -->
+    <cache-path
+        name="shared_gifs"
+        path="gifs/" />
+
+    <!-- Persistent offline sticker/media pack directory -->
+    <files-path
+        name="media_packs"
+        path="media/" />
+</paths>

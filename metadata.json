@@ -1,0 +1,6 @@
+{
+  "name": "ClackKeys",
+  "description": "Offline vintage mechanical typewriter keyboard with spring-loaded chrome keycaps, animated steel levers, procedural audio synthesis, and custom haptics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
