@@ -113,10 +113,10 @@ app/src/main/
 ---
 
 ## Screenshots
-
-<img width="359" height="269" alt="Screenshot 2026-12-31 142506" src="https://github.com/user-attachments/assets/d42c6bf0-2117-49fa-91b3-e6a26218a882" />
-<img width="361" height="290" alt="Screenshot 2026-12-31 142450" src="https://github.com/user-attachments/assets/b23bcd99-587f-4a6f-9a4e-7dd908655e40" />
-<img width="360" height="346" alt="Screenshot 2026-12-31 142424" src="https://github.com/user-attachments/assets/3b2117c4-a378-49d7-a30f-dc29381777f8" />
+<img width="360" height="346" alt="Screenshot 2026-12-31 142424" src="https://github.com/user-attachments/assets/9ae35228-49eb-4f66-ad57-5d0e6d95c077" />
+<img width="361" height="290" alt="Screenshot 2026-12-31 142450" src="https://github.com/user-attachments/assets/c6cb9a30-abeb-492e-b60d-9187ee8ac401" />
+<img width="359" height="269" alt="Screenshot 2026-12-31 142506" src="https://github.com/user-attachments/assets/cea5d234-de24-400e-b06b-6107f78eb51a" />
+<img width="357" height="382" alt="Screenshot 2026-12-31 142925" src="https://github.com/user-attachments/assets/d023dbed-3e5b-43a7-8645-8d96642f8c37" />
 
 ---
 
