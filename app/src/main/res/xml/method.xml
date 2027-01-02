@@ -27,12 +27,4 @@
         android:imeSubtypeMode="keyboard"
         android:label="@string/ime_subtype_hi_in"
         android:overridesImplicitlyEnabledSubtype="false" />
-
-    <subtype
-        android:icon="@mipmap/ic_launcher"
-        android:imeSubtypeExtraValue="layout=or_translit"
-        android:imeSubtypeLocale="or_IN"
-        android:imeSubtypeMode="keyboard"
-        android:label="@string/ime_subtype_or_in"
-        android:overridesImplicitlyEnabledSubtype="false" />
 </input-method>

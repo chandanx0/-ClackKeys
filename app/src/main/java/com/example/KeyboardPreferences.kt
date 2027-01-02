@@ -162,6 +162,36 @@ class KeyboardPreferences(private val context: Context) {
         context.typewriterDataStore.edit { it[Keys.SELECTED_SKIN_TONE] = tone }
     }
 
+    suspend fun applyCloudSettings(cloud: CloudKeyboardSettings) {
+        val themeId = TypewriterThemeId.fromKey(cloud.themeId)
+        val soundPack = SoundPack.fromKey(cloud.soundPack)
+        val haptic = HapticStrength.fromKey(cloud.hapticStrength)
+        val oneHanded = OneHandedSide.fromKey(cloud.oneHandedSide)
+        val layout = KeyboardLanguageLayout.fromKey(cloud.languageLayout)
+        val shortcuts = cloud.pinnedShortcuts
+            .mapNotNull { ToolbarShortcut.fromKey(it) }
+            .distinct()
+            .take(ToolbarShortcut.MAX_PINNED_COUNT)
+            .ifEmpty { ToolbarShortcut.defaultPinned }
+
+        context.typewriterDataStore.edit { prefs ->
+            prefs[Keys.THEME_ID] = themeId.storageKey
+            prefs[Keys.SOUND_PACK] = soundPack.storageKey
+            prefs[Keys.VOLUME] = cloud.volume.toFloat().coerceIn(0f, 1f)
+            prefs[Keys.HAPTIC_STRENGTH] = haptic.storageKey
+            prefs[Keys.SHOW_LEVERS] = cloud.showMechanicalLevers
+            prefs[Keys.KEYBOARD_HEIGHT_DP] = cloud.keyboardHeightDp.toFloat().coerceIn(
+                KeyboardSettings.MIN_HEIGHT_DP,
+                KeyboardSettings.MAX_HEIGHT_DP,
+            )
+            prefs[Keys.ONE_HANDED_SIDE] = oneHanded.storageKey
+            prefs[Keys.FLOATING_MODE] = if (oneHanded != OneHandedSide.OFF) false else cloud.floatingMode
+            prefs[Keys.LANGUAGE_LAYOUT] = layout.storageKey
+            prefs[Keys.PINNED_SHORTCUTS] = shortcuts.joinToString(",") { it.storageKey }
+            prefs[Keys.AUTOFILL_STRIP_ENABLED] = cloud.autofillStripEnabled
+        }
+    }
+
     private fun decodeShortcuts(raw: String?): List<ToolbarShortcut> {
         if (raw.isNullOrBlank()) return ToolbarShortcut.defaultPinned
         val parsed = raw.split(",")

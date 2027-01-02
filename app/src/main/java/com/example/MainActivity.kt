@@ -18,7 +18,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,6 +51,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Keyboard
@@ -62,28 +62,10 @@ import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -121,7 +103,20 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.theme.CourierPrimeFontFamily
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.NeuButtonStyle
+import com.example.ui.theme.NeuTheme
+import com.example.ui.theme.NeumorphicButton
+import com.example.ui.theme.NeumorphicCard
+import com.example.ui.theme.NeumorphicIconBadge
+import com.example.ui.theme.NeumorphicInsetWell
+import com.example.ui.theme.NeumorphicPillChip
+import com.example.ui.theme.NeumorphicProgressRing
+import com.example.ui.theme.NeumorphicRockerSwitch
+import com.example.ui.theme.NeumorphicSlider
+import com.example.ui.theme.NeumorphicTextField
 import com.example.ui.theme.PlayfairDisplayFontFamily
+import com.example.ui.theme.neumorphicInset
+import com.example.ui.theme.neumorphicRaised
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -232,6 +227,9 @@ private fun ClackKeysCompanionScreen(
     var previewPanel by remember { mutableStateOf(ActivePanel.KEYBOARD) }
     var previewToast by remember { mutableStateOf<String?>(null) }
     var previewShowShortcuts by remember { mutableStateOf(false) }
+    var previewTranslateInput by remember { mutableStateOf("") }
+    var previewTranslateSource by remember { mutableStateOf(TranslateLanguage.ENGLISH) }
+    var previewTranslateTarget by remember { mutableStateOf(TranslateLanguage.HINDI) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -250,8 +248,12 @@ private fun ClackKeysCompanionScreen(
             is KeyAction.Text -> {
                 soundEngine.playKeystroke(TypewriterSoundType.KEY_CLACK, settings.soundPack, settings.volume)
                 hapticManager.performKeyTap(settings.hapticStrength)
-                playgroundText += action.value
-                previewUndo.recordCommit(action.value)
+                if (previewPanel == ActivePanel.TRANSLATE) {
+                    previewTranslateInput += action.value
+                } else {
+                    playgroundText += action.value
+                    previewUndo.recordCommit(action.value)
+                }
                 if (action.isLetter && previewShift == ShiftState.SHIFT_ONCE) {
                     previewShift = ShiftState.LOWERCASE
                 }
@@ -259,13 +261,21 @@ private fun ClackKeysCompanionScreen(
             KeyAction.Space -> {
                 soundEngine.playKeystroke(TypewriterSoundType.SPACE_CLUNK, settings.soundPack, settings.volume)
                 hapticManager.performKeyTap(settings.hapticStrength)
-                playgroundText += " "
-                previewUndo.recordCommit(" ", forceNewEntry = true)
+                if (previewPanel == ActivePanel.TRANSLATE) {
+                    previewTranslateInput += " "
+                } else {
+                    playgroundText += " "
+                    previewUndo.recordCommit(" ", forceNewEntry = true)
+                }
             }
             KeyAction.Backspace -> {
                 soundEngine.playKeystroke(TypewriterSoundType.BACKSPACE_TICK, settings.soundPack, settings.volume)
                 hapticManager.performModifierTap(settings.hapticStrength)
-                if (playgroundText.isNotEmpty()) {
+                if (previewPanel == ActivePanel.TRANSLATE) {
+                    if (previewTranslateInput.isNotEmpty()) {
+                        previewTranslateInput = previewTranslateInput.dropLast(1)
+                    }
+                } else if (playgroundText.isNotEmpty()) {
                     previewUndo.recordDelete(playgroundText.takeLast(1))
                     playgroundText = playgroundText.dropLast(1)
                 }
@@ -303,7 +313,17 @@ private fun ClackKeysCompanionScreen(
             KeyAction.Enter -> {
                 soundEngine.playKeystroke(TypewriterSoundType.CARRIAGE_RETURN_BELL, settings.soundPack, settings.volume)
                 hapticManager.performCarriageReturn(settings.hapticStrength)
-                playgroundText += "\n"
+                if (previewPanel == ActivePanel.TRANSLATE && previewTranslateInput.isNotBlank()) {
+                    val src = previewTranslateInput.trim()
+                    previewTranslateInput = ""
+                    previewPanel = ActivePanel.KEYBOARD
+                    scope.launch {
+                        val res = translatorRepository.translate(src, previewTranslateSource, previewTranslateTarget)
+                        playgroundText += res.translatedText.ifBlank { src }
+                    }
+                } else {
+                    playgroundText += "\n"
+                }
             }
         }
     }
@@ -360,13 +380,16 @@ private fun ClackKeysCompanionScreen(
         }
     }
 
+    val neu = NeuTheme.colors
+
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = neu.canvas,
         contentWindowInsets = WindowInsets.safeDrawing,
     ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(neu.canvas)
                 .padding(innerPadding),
             contentAlignment = Alignment.TopCenter,
         ) {
@@ -375,9 +398,9 @@ private fun ClackKeysCompanionScreen(
                     .fillMaxSize()
                     .widthIn(max = 640.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .padding(horizontal = 18.dp, vertical = 16.dp)
                     .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 StudioHeader(activeTheme = settings.activeTheme)
 
@@ -400,37 +423,43 @@ private fun ClackKeysCompanionScreen(
                     enter = fadeIn() + expandVertically(),
                     exit = fadeOut() + shrinkVertically(),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // Quick QWERTY / Numpad view switcher matching both reference screenshots
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // Quick QWERTY / Numpad neumorphic switcher
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            FilterChip(
+                            NeumorphicPillChip(
+                                label = "QWERTY",
                                 selected = previewLayer != KeyboardLayer.NUMPAD,
                                 onClick = {
                                     previewLayer = KeyboardLayer.LETTERS
                                     previewPanel = ActivePanel.KEYBOARD
                                 },
-                                label = { Text("QWERTY") },
+                                useCrimsonAccent = false,
                                 modifier = Modifier.testTag("preview_qwerty_chip"),
                             )
-                            FilterChip(
+                            NeumorphicPillChip(
+                                label = "Numpad 123",
                                 selected = previewLayer == KeyboardLayer.NUMPAD,
                                 onClick = {
                                     previewLayer = KeyboardLayer.NUMPAD
                                     previewPanel = ActivePanel.KEYBOARD
                                 },
-                                label = { Text("Numpad 123") },
+                                useCrimsonAccent = false,
                                 modifier = Modifier.testTag("preview_numpad_chip"),
                             )
                         }
 
-                        Surface(
-                            shape = RoundedCornerShape(28.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            shadowElevation = 6.dp,
-                            modifier = Modifier.fillMaxWidth(),
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .neumorphicRaised(
+                                    cornerRadius = 28.dp,
+                                    elevation = 7.dp,
+                                    blurRadius = 18.dp,
+                                )
+                                .clip(RoundedCornerShape(28.dp)),
                         ) {
                             Column {
                                 val currentWord = remember(playgroundText) {
@@ -484,8 +513,17 @@ private fun ClackKeysCompanionScreen(
                                         TranslateBarPanel(
                                             settings = settings,
                                             translatorRepository = translatorRepository,
+                                            inputText = previewTranslateInput,
+                                            sourceLang = previewTranslateSource,
+                                            targetLang = previewTranslateTarget,
+                                            onSourceLangChange = { previewTranslateSource = it },
+                                            onTargetLangChange = { previewTranslateTarget = it },
+                                            onInputTextChange = { previewTranslateInput = it },
                                             onInsertTranslation = { playgroundText += it },
-                                            onClose = { previewPanel = ActivePanel.KEYBOARD },
+                                            onClose = {
+                                                previewTranslateInput = ""
+                                                previewPanel = ActivePanel.KEYBOARD
+                                            },
                                         )
                                     }
                                     if (previewPanel == ActivePanel.RESIZE) {
@@ -722,6 +760,13 @@ private fun ClackKeysCompanionScreen(
                     },
                 )
 
+                // Optional Cloud Backup & Sync (Preferences Only — Google Sign-In)
+                SectionHeader(icon = Icons.Rounded.CloudSync, title = stringResource(R.string.section_cloud_sync))
+                CloudSyncSection(
+                    localSettings = settings,
+                    preferences = preferences,
+                )
+
                 // Optional Mic Permission Card for Voice Typing
                 VoicePermissionCard(
                     granted = micGranted,
@@ -731,32 +776,33 @@ private fun ClackKeysCompanionScreen(
                 )
 
                 // Privacy Badge
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                NeumorphicInsetWell(
+                    cornerRadius = 16.dp,
+                    depth = 2.6.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = neu.muted,
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = stringResource(R.string.privacy_badge),
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = neu.muted,
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }
@@ -764,30 +810,53 @@ private fun ClackKeysCompanionScreen(
 
 @Composable
 private fun StudioHeader(activeTheme: TypewriterTheme) {
+    val neu = NeuTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 2.dp),
+            .padding(top = 6.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "ClackKeys",
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.6).sp,
+                ),
+                color = neu.ink,
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Mechanical Keyboard & Toolbar • ${activeTheme.displayName}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Spacer(modifier = Modifier.height(6.dp))
+            NeumorphicInsetWell(
+                cornerRadius = 12.dp,
+                depth = 2.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(activeTheme.previewAccent),
+                    )
+                    Text(
+                        text = activeTheme.displayName,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = neu.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
         Spacer(modifier = Modifier.width(12.dp))
-        MiniChromeKeycap(theme = activeTheme, legend = "A", size = 46.dp)
+        NeumorphicIconBadge(size = 58.dp, cornerRadius = 20.dp) {
+            MiniChromeKeycap(theme = activeTheme, legend = "A", size = 42.dp)
+        }
     }
 }
 
@@ -803,17 +872,13 @@ private fun TestPlaygroundCard(
     showInteractivePad: Boolean,
     onToggleInteractivePad: () -> Unit,
 ) {
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier.fillMaxWidth(),
+    val neu = NeuTheme.colors
+
+    NeumorphicCard(
+        cornerRadius = 24.dp,
+        contentPadding = PaddingValues(16.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -822,57 +887,38 @@ private fun TestPlaygroundCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(8.dp)
+                            .size(9.dp)
                             .clip(CircleShape)
-                            .background(activeTheme.previewAccent)
+                            .background(activeTheme.previewAccent),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = stringResource(R.string.playground_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = neu.ink,
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (showInteractivePad) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable(onClick = onToggleInteractivePad)
-                            .testTag("toggle_interactive_pad"),
+                    NeumorphicButton(
+                        onClick = onToggleInteractivePad,
+                        style = if (showInteractivePad) NeuButtonStyle.INSET_ACTIVE else NeuButtonStyle.RAISED,
+                        cornerRadius = 14.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("toggle_interactive_pad"),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Keyboard,
-                                contentDescription = null,
-                                tint = if (showInteractivePad) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (showInteractivePad) "Hide Pad" else "Try Keys",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (showInteractivePad) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.Keyboard,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (showInteractivePad) "Hide Pad" else "Try Keys",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        )
                     }
                     if (text.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(4.dp))
                         IconButton(
                             onClick = { onTextChange("") },
                             modifier = Modifier.testTag("clear_playground_button"),
@@ -880,7 +926,7 @@ private fun TestPlaygroundCard(
                             Icon(
                                 imageVector = Icons.Rounded.Clear,
                                 contentDescription = stringResource(R.string.btn_clear_text),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = neu.muted,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -888,62 +934,54 @@ private fun TestPlaygroundCard(
                 }
             }
 
-            OutlinedTextField(
+            NeumorphicTextField(
                 value = text,
                 onValueChange = onTextChange,
+                placeholder = stringResource(R.string.playground_placeholder),
                 textStyle = TextStyle(
                     fontFamily = CourierPrimeFontFamily,
-                    fontSize = 15.sp,
+                    fontSize = 14.5.sp,
                     lineHeight = 22.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
                 ),
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.playground_placeholder),
-                        fontFamily = CourierPrimeFontFamily,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    )
-                },
                 minLines = 2,
                 maxLines = 4,
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("playground_text_field"),
+                cornerRadius = 16.dp,
+                modifier = Modifier.testTag("playground_text_field"),
             )
 
             // Email & Password fields to test native Android 11+ Inline Autofill chips
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
+                NeumorphicTextField(
                     value = autofillEmail,
                     onValueChange = onEmailChange,
-                    label = { Text("Email", fontSize = 11.sp) },
-                    leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    placeholder = "Email",
                     singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Email, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    shape = RoundedCornerShape(12.dp),
+                    cornerRadius = 14.dp,
                     modifier = Modifier
                         .weight(1f)
                         .semantics { contentType = ContentType.EmailAddress }
                         .testTag("autofill_email_field"),
                 )
-                OutlinedTextField(
+                NeumorphicTextField(
                     value = autofillPassword,
                     onValueChange = onPasswordChange,
-                    label = { Text("Password", fontSize = 11.sp) },
-                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    placeholder = "Password",
                     singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                    },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    shape = RoundedCornerShape(12.dp),
+                    cornerRadius = 14.dp,
                     modifier = Modifier
                         .weight(1f)
                         .semantics { contentType = ContentType.Password }
@@ -960,42 +998,48 @@ private fun OnboardingStatusCard(
     onOpenSettings: () -> Unit,
     onOpenPicker: () -> Unit,
 ) {
-    val allReady = status.isEnabled && status.isSelected
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (allReady) Color(0xFF1F6E54).copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline,
-        ),
-        modifier = Modifier.fillMaxWidth(),
+    val neu = NeuTheme.colors
+    val completedCount = (if (status.isEnabled) 1 else 0) + (if (status.isSelected) 1 else 0)
+    val allReady = completedCount == 2
+
+    NeumorphicCard(
+        cornerRadius = 26.dp,
+        contentPadding = PaddingValues(18.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = stringResource(R.string.onboarding_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (allReady) Color(0xFFDFF2EB) else Color(0xFFFEF0DC),
-                ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = if (allReady) "Ready to type" else "2 quick steps",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (allReady) Color(0xFF1F6E54) else Color(0xFF9A5608),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        text = stringResource(R.string.onboarding_title),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = neu.ink,
                     )
+                    NeumorphicInsetWell(
+                        cornerRadius = 12.dp,
+                        depth = 2.dp,
+                        fillColor = if (allReady) neu.mintSoft else neu.orangeSoft,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = if (allReady) "Ready to type • 2/2" else "$completedCount of 2 steps done",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (allReady) neu.mint else neu.orangeBottom,
+                        )
+                    }
                 }
+                Spacer(modifier = Modifier.width(12.dp))
+                NeumorphicProgressRing(
+                    completedSteps = completedCount,
+                    totalSteps = 2,
+                    size = 76.dp,
+                )
             }
+
+            NeuDividerLine()
 
             OnboardingStepRow(
                 stepNumber = "1",
@@ -1007,7 +1051,7 @@ private fun OnboardingStatusCard(
                 usePrimaryStyle = !status.isEnabled,
             )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            NeuDividerLine()
 
             OnboardingStepRow(
                 stepNumber = "2",
@@ -1032,6 +1076,7 @@ private fun OnboardingStepRow(
     onClick: () -> Unit,
     usePrimaryStyle: Boolean,
 ) {
+    val neu = NeuTheme.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1041,60 +1086,78 @@ private fun OnboardingStepRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f),
         ) {
-            Icon(
-                imageVector = if (completed) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                contentDescription = if (completed) stringResource(R.string.status_enabled) else stringResource(R.string.status_pending),
-                tint = if (completed) Color(0xFF1F6E54) else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
-            )
+            NeumorphicIconBadge(
+                size = 34.dp,
+                cornerRadius = 11.dp,
+                inset = !completed,
+                accentTop = if (completed) neu.mintSoft else null,
+                accentBottom = if (completed) neu.mintSoft else null,
+            ) {
+                Icon(
+                    imageVector = if (completed) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = if (completed) stringResource(R.string.status_enabled) else stringResource(R.string.status_pending),
+                    tint = if (completed) neu.mint else neu.muted,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
             Spacer(modifier = Modifier.width(10.dp))
             Column {
-                Text(text = "Step $stepNumber • $title", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Step $stepNumber • $title",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = neu.ink,
+                )
                 Text(
                     text = if (completed) stringResource(R.string.status_active) else stringResource(R.string.status_pending),
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (completed) Color(0xFF1F6E54) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (completed) neu.mint else neu.muted,
                 )
             }
         }
         Spacer(modifier = Modifier.width(8.dp))
-        if (usePrimaryStyle) {
-            Button(
-                onClick = onClick,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                modifier = Modifier.testTag(buttonTag),
-            ) {
-                Text(text = buttonText, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-            }
-        } else {
-            FilledTonalButton(
-                onClick = onClick,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                modifier = Modifier.testTag(buttonTag),
-            ) {
-                Text(text = buttonText, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-            }
+        NeumorphicButton(
+            onClick = onClick,
+            style = if (usePrimaryStyle) NeuButtonStyle.PRIMARY_CRIMSON else NeuButtonStyle.RAISED,
+            cornerRadius = 13.dp,
+            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 10.dp),
+            modifier = Modifier.testTag(buttonTag),
+        ) {
+            Text(text = buttonText, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
     }
 }
 
 @Composable
+private fun NeuDividerLine() {
+    val neu = NeuTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(neu.divider.copy(alpha = 0.72f)),
+    )
+}
+
+@Composable
 private fun SectionHeader(icon: ImageVector, title: String) {
+    val neu = NeuTheme.colors
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(top = 4.dp, start = 2.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
+        NeumorphicIconBadge(size = 34.dp, cornerRadius = 11.dp) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = neu.crimsonTop,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            color = neu.ink,
         )
     }
 }
@@ -1104,11 +1167,11 @@ private fun ThemeSelectorGrid(
     selectedThemeId: TypewriterThemeId,
     onSelectTheme: (TypewriterThemeId) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         TypewriterThemes.all.chunked(2).forEach { pair ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 pair.forEach { theme ->
                     ThemePreviewCard(
@@ -1130,82 +1193,89 @@ private fun ThemePreviewCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 4.dp else 1.dp),
+    val neu = NeuTheme.colors
+    Column(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .neumorphicRaised(
+                cornerRadius = 20.dp,
+                elevation = if (isSelected) 7.dp else 5.dp,
+                blurRadius = if (isSelected) 16.dp else 12.dp,
+                accentBorder = if (isSelected) neu.crimsonTop else null,
+                accentBorderWidth = if (isSelected) 1.8.dp else 0.dp,
+                accentGlow = if (isSelected) neu.crimsonTop.copy(alpha = 0.55f) else null,
+            )
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag("theme_card_${theme.id.storageKey}"),
     ) {
-        Column {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(74.dp)
+                .background(Brush.verticalGradient(listOf(theme.chassisTop, theme.chassisBottom))),
+            contentAlignment = Alignment.Center,
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(74.dp)
-                    .background(Brush.verticalGradient(listOf(theme.chassisTop, theme.chassisBottom))),
-                contentAlignment = Alignment.Center,
+                    .height(9.dp)
+                    .align(Alignment.TopCenter)
+                    .background(theme.combSlotBg),
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 8.dp),
             ) {
+                MiniChromeKeycap(theme = theme, legend = "Q", size = 34.dp)
+                MiniChromeKeycap(theme = theme, legend = "W", size = 34.dp)
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(9.dp)
-                        .align(Alignment.TopCenter)
-                        .background(theme.combSlotBg)
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 8.dp),
+                        .size(width = 34.dp, height = 28.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Brush.linearGradient(listOf(theme.rimLight, theme.rimDark)))
+                        .padding(2.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brush.verticalGradient(listOf(theme.backspaceTop, theme.backspaceBottom))),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    MiniChromeKeycap(theme = theme, legend = "Q", size = 34.dp)
-                    MiniChromeKeycap(theme = theme, legend = "W", size = 34.dp)
                     Box(
                         modifier = Modifier
-                            .size(width = 34.dp, height = 28.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Brush.linearGradient(listOf(theme.rimLight, theme.rimDark)))
-                            .padding(2.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Brush.verticalGradient(listOf(theme.backspaceTop, theme.backspaceBottom))),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 12.dp, height = 2.5.dp)
-                                .background(theme.backspaceLegend, CircleShape)
-                        )
-                    }
+                            .size(width = 12.dp, height = 2.5.dp)
+                            .background(theme.backspaceLegend, CircleShape),
+                    )
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(theme.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    Text(
-                        theme.subtitle,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (isSelected) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    theme.displayName,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = neu.ink,
+                    maxLines = 1,
+                )
+                Text(
+                    theme.subtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = neu.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = neu.crimsonTop,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
@@ -1237,34 +1307,68 @@ private fun MiniChromeKeycap(theme: TypewriterTheme, legend: String, size: Dp) {
 
 @Composable
 private fun HapticStrengthCard(selected: HapticStrength, onSelect: (HapticStrength) -> Unit) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth(),
+    val neu = NeuTheme.colors
+    NeumorphicCard(
+        cornerRadius = 22.dp,
+        contentPadding = PaddingValues(16.dp),
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                HapticStrength.entries.forEachIndexed { index, strength ->
-                    SegmentedButton(
-                        selected = strength == selected,
-                        onClick = { onSelect(strength) },
-                        shape = SegmentedButtonDefaults.itemShape(index = index, count = HapticStrength.entries.size),
-                        modifier = Modifier.testTag("haptic_option_${strength.storageKey}"),
+        // Recessed track with floating active pill (classic Neumorphic segmented control)
+        NeumorphicInsetWell(
+            cornerRadius = 16.dp,
+            depth = 2.8.dp,
+            contentPadding = PaddingValues(4.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                HapticStrength.entries.forEach { strength ->
+                    val isActive = strength == selected
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .then(
+                                if (isActive) {
+                                    Modifier.neumorphicRaised(
+                                        cornerRadius = 12.dp,
+                                        elevation = 3.dp,
+                                        blurRadius = 7.dp,
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(strength) }
+                            .testTag("haptic_option_${strength.storageKey}"),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(text = strength.label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text(
+                            text = strength.label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = if (isActive) neu.crimsonBottom else neu.muted,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            val detail = when (selected) {
-                HapticStrength.OFF -> "No vibration on keystrokes."
-                HapticStrength.LIGHT -> "Subtle crisp tap (8 ms) for quiet rapid typing."
-                HapticStrength.MEDIUM -> "Balanced mechanical click (14 ms)."
-                HapticStrength.HEAVY -> "Firm typewriter thump (22 ms) with double-pulse carriage return."
-            }
-            Text(text = detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Spacer(modifier = Modifier.height(10.dp))
+        val detail = when (selected) {
+            HapticStrength.OFF -> "No vibration on keystrokes."
+            HapticStrength.LIGHT -> "Subtle crisp tap (8 ms) for quiet rapid typing."
+            HapticStrength.MEDIUM -> "Balanced mechanical click (14 ms)."
+            HapticStrength.HEAVY -> "Firm typewriter thump (22 ms) with double-pulse carriage return."
+        }
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.bodyMedium,
+            color = neu.muted,
+        )
     }
 }
 
@@ -1276,47 +1380,53 @@ private fun SoundEngineCard(
     onVolumeChange: (Float) -> Unit,
     onTestBell: () -> Unit,
 ) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth(),
+    val neu = NeuTheme.colors
+    NeumorphicCard(
+        cornerRadius = 24.dp,
+        contentPadding = PaddingValues(16.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SoundPack.entries.chunked(2).forEach { pair ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         pair.forEach { pack ->
                             val isSelected = pack == selectedPack
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background,
-                                border = BorderStroke(
-                                    if (isSelected) 1.5.dp else 1.dp,
-                                    if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                ),
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.neumorphicInset(
+                                                cornerRadius = 15.dp,
+                                                depth = 2.8.dp,
+                                                fillColor = neu.crimsonSoft.copy(alpha = if (neu.isDark) 0.55f else 0.72f),
+                                            )
+                                        } else {
+                                            Modifier.neumorphicRaised(
+                                                cornerRadius = 15.dp,
+                                                elevation = 3.5.dp,
+                                                blurRadius = 9.dp,
+                                            )
+                                        }
+                                    )
+                                    .clip(RoundedCornerShape(15.dp))
                                     .clickable { onSelectPack(pack) }
-                                    .testTag("sound_pack_${pack.storageKey}"),
+                                    .testTag("sound_pack_${pack.storageKey}")
+                                    .padding(horizontal = 13.dp, vertical = 11.dp),
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                Column {
                                     Text(
                                         pack.label,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (isSelected) neu.crimsonBottom else neu.ink,
                                     )
                                     Text(
                                         pack.description,
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = neu.muted,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -1326,7 +1436,9 @@ private fun SoundEngineCard(
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            NeuDividerLine()
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1340,39 +1452,53 @@ private fun SoundEngineCard(
                             Icons.AutoMirrored.Rounded.VolumeUp
                         },
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = neu.muted,
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.label_volume), style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        stringResource(R.string.label_volume),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = neu.ink,
+                    )
                 }
                 Text(
                     "${(volume * 100f).roundToInt()}%",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = neu.crimsonBottom,
                 )
             }
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Slider(
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                NeumorphicSlider(
                     value = volume,
                     onValueChange = onVolumeChange,
                     valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    modifier = Modifier.weight(1f).testTag("master_volume_slider"),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("master_volume_slider"),
                 )
-                Spacer(modifier = Modifier.width(10.dp))
-                FilledTonalButton(
+                Spacer(modifier = Modifier.width(12.dp))
+                NeumorphicButton(
                     onClick = onTestBell,
+                    style = NeuButtonStyle.RAISED,
+                    cornerRadius = 14.dp,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                     modifier = Modifier.testTag("test_bell_button"),
                 ) {
-                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                        Icons.Rounded.NotificationsActive,
+                        contentDescription = null,
+                        tint = neu.orangeBottom,
+                        modifier = Modifier.size(16.dp),
+                    )
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text(stringResource(R.string.btn_test_bell), style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        stringResource(R.string.btn_test_bell),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    )
                 }
             }
         }
@@ -1387,13 +1513,12 @@ private fun MechanismAndLayoutCard(
     onSelectLanguage: (KeyboardLanguageLayout) -> Unit,
     onSelectOneHanded: (OneHandedSide) -> Unit,
 ) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth(),
+    val neu = NeuTheme.colors
+    NeumorphicCard(
+        cornerRadius = 24.dp,
+        contentPadding = PaddingValues(16.dp),
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1402,72 +1527,90 @@ private fun MechanismAndLayoutCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.label_show_levers), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        stringResource(R.string.label_show_levers),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = neu.ink,
+                    )
                     Text(
                         stringResource(R.string.label_show_levers_desc),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = neu.muted,
                     )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Switch(
+                NeumorphicRockerSwitch(
                     checked = settings.showMechanicalLevers,
                     onCheckedChange = onToggleLevers,
-                    colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
+                    contentDescriptionLabel = stringResource(R.string.label_show_levers),
                     modifier = Modifier.testTag("show_levers_switch"),
                 )
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            NeuDividerLine()
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(stringResource(R.string.label_keyboard_height), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    stringResource(R.string.label_keyboard_height),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = neu.ink,
+                )
                 Text(
                     "${settings.keyboardHeightDp.roundToInt()} dp",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = neu.crimsonBottom,
                 )
             }
-            Slider(
+            NeumorphicSlider(
                 value = settings.keyboardHeightDp,
                 onValueChange = onHeightChange,
                 valueRange = KeyboardSettings.MIN_HEIGHT_DP..KeyboardSettings.MAX_HEIGHT_DP,
                 modifier = Modifier.testTag("keyboard_height_slider"),
             )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            NeuDividerLine()
 
-            Text("Language Layout", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Language Layout",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = neu.ink,
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 KeyboardLanguageLayout.entries.forEach { layout ->
-                    FilterChip(
+                    NeumorphicPillChip(
+                        label = layout.displayName,
                         selected = settings.languageLayout == layout,
                         onClick = { onSelectLanguage(layout) },
-                        label = { Text(layout.displayName, maxLines = 1) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
+                        useCrimsonAccent = settings.languageLayout == layout,
                     )
                 }
             }
 
-            Text("One-Handed Mode", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "One-Handed Mode",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = neu.ink,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(vertical = 2.dp),
+            ) {
                 OneHandedSide.entries.forEach { side ->
-                    FilterChip(
+                    NeumorphicPillChip(
+                        label = side.name.lowercase().replaceFirstChar { it.uppercase() },
                         selected = settings.oneHandedSide == side,
                         onClick = { onSelectOneHanded(side) },
-                        label = { Text(side.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                        useCrimsonAccent = false,
                     )
                 }
             }
@@ -1481,27 +1624,28 @@ private fun ToolbarCustomizerCard(
     pinned: List<ToolbarShortcut>,
     onToggleShortcut: (ToolbarShortcut) -> Unit,
 ) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth(),
+    val neu = NeuTheme.colors
+    NeumorphicCard(
+        cornerRadius = 24.dp,
+        contentPadding = PaddingValues(16.dp),
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 text = "Choose up to ${ToolbarShortcut.MAX_PINNED_COUNT} pinned shortcuts (${pinned.size}/${ToolbarShortcut.MAX_PINNED_COUNT})",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = neu.muted,
             )
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 ToolbarShortcut.customizablePool.forEach { shortcut ->
                     val selected = shortcut in pinned
-                    FilterChip(
+                    NeumorphicPillChip(
+                        label = shortcut.label,
                         selected = selected,
                         onClick = { onToggleShortcut(shortcut) },
+                        useCrimsonAccent = false,
                         leadingIcon = {
                             Icon(
                                 imageVector = shortcutIcon(shortcut),
@@ -1509,11 +1653,6 @@ private fun ToolbarCustomizerCard(
                                 modifier = Modifier.size(16.dp),
                             )
                         },
-                        label = { Text(shortcut.label, maxLines = 1) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                     )
                 }
             }
@@ -1526,39 +1665,53 @@ private fun VoicePermissionCard(
     granted: Boolean,
     onRequestPermission: () -> Unit,
 ) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth(),
+    val neu = NeuTheme.colors
+    NeumorphicCard(
+        cornerRadius = 22.dp,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Icon(
-                    imageVector = Icons.Rounded.Mic,
-                    contentDescription = null,
-                    tint = if (granted) Color(0xFF1F6E54) else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
+                NeumorphicIconBadge(
+                    size = 42.dp,
+                    cornerRadius = 14.dp,
+                    accentTop = if (granted) neu.mintSoft else null,
+                    accentBottom = if (granted) neu.mintSoft else null,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = null,
+                        tint = if (granted) neu.mint else neu.crimsonTop,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
-                    Text("Voice Typing Microphone", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Voice Typing Microphone",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = neu.ink,
+                    )
                     Text(
                         text = if (granted) "Enabled for on-demand dictation" else "Optional — falls back to system voice IME",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = neu.muted,
                     )
                 }
             }
             if (!granted) {
-                FilledTonalButton(onClick = onRequestPermission) {
-                    Text("Allow")
+                Spacer(modifier = Modifier.width(10.dp))
+                NeumorphicButton(
+                    onClick = onRequestPermission,
+                    style = NeuButtonStyle.PRIMARY_ORANGE,
+                    cornerRadius = 13.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Text("Allow", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
                 }
             }
         }

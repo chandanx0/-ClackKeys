@@ -28,8 +28,15 @@ import androidx.autofill.inline.common.ImageViewStyle
 import androidx.autofill.inline.common.TextViewStyle
 import androidx.autofill.inline.common.ViewStyle
 import androidx.autofill.inline.v1.InlineSuggestionUi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -102,6 +109,9 @@ class TypewriterImeService :
     private var isShiftSelectActive by mutableStateOf(false)
     private var currentWord by mutableStateOf("")
     private var showShortcutsBar by mutableStateOf(false)
+    private var translateInputText by mutableStateOf("")
+    private var translateSourceLang by mutableStateOf(TranslateLanguage.ENGLISH)
+    private var translateTargetLang by mutableStateOf(TranslateLanguage.HINDI)
 
     override val lifecycle: Lifecycle
         get() = lifecycleRegistry
@@ -197,10 +207,31 @@ class TypewriterImeService :
                                     TranslateBarPanel(
                                         settings = settings,
                                         translatorRepository = translatorRepository,
+                                        inputText = translateInputText,
+                                        sourceLang = translateSourceLang,
+                                        targetLang = translateTargetLang,
+                                        onSourceLangChange = { translateSourceLang = it },
+                                        onTargetLangChange = { translateTargetLang = it },
+                                        onInputTextChange = { translateInputText = it },
                                         onInsertTranslation = { translated ->
                                             commitTextFromPanel(translated)
+                                            emitStatusToast("Translated")
                                         },
-                                        onClose = { activePanel = ActivePanel.KEYBOARD },
+                                        onPasteFromClipboard = {
+                                            val cm = getSystemService(ClipboardManager::class.java)
+                                            val clip = cm?.primaryClip?.getItemAt(0)
+                                                ?.coerceToText(this@TypewriterImeService)
+                                                ?.toString()
+                                                ?.trim()
+                                                .orEmpty()
+                                            if (clip.isNotEmpty()) {
+                                                translateInputText = if (translateInputText.isEmpty()) clip else "$translateInputText $clip"
+                                            }
+                                        },
+                                        onClose = {
+                                            translateInputText = ""
+                                            activePanel = ActivePanel.KEYBOARD
+                                        },
                                     )
                                 }
 
@@ -227,120 +258,151 @@ class TypewriterImeService :
                             }
                         }
 
-                        when (activePanel) {
-                            ActivePanel.DRAWER -> {
-                                topBarContent()
-                                FeatureDrawerPanel(
-                                    settings = settings,
-                                    onShortcutClick = handleShortcut,
-                                    onUpdatePinnedShortcuts = { updated ->
-                                        serviceScope.launch { preferences.setPinnedShortcuts(updated) }
-                                    },
-                                )
-                                KeyboardBottomNavRow(
-                                    theme = settings.activeTheme,
-                                    isVoiceListening = isVoiceListening,
-                                    onHideKeyboard = { requestHideSelf(0) },
-                                    onGlobeTap = { cycleLanguageLayout() },
-                                    onGlobeLongPress = {
-                                        getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
-                                    },
-                                    onVoiceClick = ::toggleVoiceTyping,
-                                )
-                            }
-
-                            ActivePanel.THEME_PICKER -> {
-                                topBarContent()
-                                InlineThemePickerPanel(
-                                    settings = settings,
-                                    onSelectTheme = { themeId ->
-                                        hapticManager.performModifierTap(settings.hapticStrength)
-                                        soundEngine.playKeystroke(
-                                            TypewriterSoundType.KEY_CLACK,
-                                            settings.soundPack,
-                                            settings.volume * 0.7f,
+                        val nonKeyboardPanelContent: (@androidx.compose.runtime.Composable () -> Unit)? =
+                            when (activePanel) {
+                                ActivePanel.DRAWER -> {
+                                    {
+                                        FeatureDrawerPanel(
+                                            settings = settings,
+                                            onShortcutClick = handleShortcut,
+                                            onUpdatePinnedShortcuts = { updated ->
+                                                serviceScope.launch { preferences.setPinnedShortcuts(updated) }
+                                            },
                                         )
-                                        serviceScope.launch { preferences.setTheme(themeId) }
-                                    },
-                                    onBack = { activePanel = ActivePanel.DRAWER },
-                                )
+                                    }
+                                }
+
+                                ActivePanel.THEME_PICKER -> {
+                                    {
+                                        InlineThemePickerPanel(
+                                            settings = settings,
+                                            onSelectTheme = { themeId ->
+                                                hapticManager.performModifierTap(settings.hapticStrength)
+                                                soundEngine.playKeystroke(
+                                                    TypewriterSoundType.KEY_CLACK,
+                                                    settings.soundPack,
+                                                    settings.volume * 0.7f,
+                                                )
+                                                serviceScope.launch { preferences.setTheme(themeId) }
+                                            },
+                                            onBack = { activePanel = ActivePanel.DRAWER },
+                                        )
+                                    }
+                                }
+
+                                ActivePanel.CLIPBOARD -> {
+                                    {
+                                        ClipboardPanel(
+                                            settings = settings,
+                                            items = clipboardItems,
+                                            onPaste = { item ->
+                                                commitTextFromPanel(item.text)
+                                                activePanel = ActivePanel.KEYBOARD
+                                            },
+                                            onTogglePin = { item -> clipboardRepository.togglePin(item.id) },
+                                            onDelete = { item -> clipboardRepository.deleteItem(item.id) },
+                                            onClearUnpinned = { clipboardRepository.clearUnpinned() },
+                                            onBack = { activePanel = ActivePanel.KEYBOARD },
+                                        )
+                                    }
+                                }
+
+                                ActivePanel.EMOJI -> {
+                                    {
+                                        EmojiPanel(
+                                            settings = settings,
+                                            onEmojiSelected = { emoji ->
+                                                commitTextFromPanel(emoji)
+                                                val updatedRecents = (listOf(emoji) + settings.recentEmojis)
+                                                    .distinct()
+                                                    .take(32)
+                                                serviceScope.launch { preferences.setRecentEmojis(updatedRecents) }
+                                            },
+                                            onSkinToneSelected = { tone ->
+                                                serviceScope.launch { preferences.setSelectedSkinTone(tone) }
+                                            },
+                                            onBackspace = { handleKeyAction(KeyAction.Backspace) },
+                                            onBack = { activePanel = ActivePanel.KEYBOARD },
+                                        )
+                                    }
+                                }
+
+                                ActivePanel.STICKER -> {
+                                    {
+                                        StickerPanel(
+                                            settings = settings,
+                                            stickers = stickerRepository.catalog,
+                                            onSelectSticker = { sticker ->
+                                                commitSticker(sticker)
+                                                activePanel = ActivePanel.KEYBOARD
+                                            },
+                                            onBack = { activePanel = ActivePanel.DRAWER },
+                                        )
+                                    }
+                                }
+
+                                ActivePanel.GIF -> {
+                                    {
+                                        GifPanel(
+                                            settings = settings,
+                                            gifRepository = gifRepository,
+                                            onSelectGif = { gif ->
+                                                commitGif(gif)
+                                                activePanel = ActivePanel.KEYBOARD
+                                            },
+                                            onBack = { activePanel = ActivePanel.DRAWER },
+                                        )
+                                    }
+                                }
+
+                                ActivePanel.TEXT_EDIT -> {
+                                    {
+                                        TextEditPanel(
+                                            settings = settings,
+                                            isSelectActive = isShiftSelectActive,
+                                            onToggleSelect = { isShiftSelectActive = !isShiftSelectActive },
+                                            onMoveKey = ::performTextEditMove,
+                                            onSelectAll = ::performSelectAll,
+                                            onCut = ::performCut,
+                                            onCopy = ::performCopy,
+                                            onPaste = ::performPaste,
+                                            onBack = { activePanel = ActivePanel.DRAWER },
+                                        )
+                                    }
+                                }
+
+                                ActivePanel.KEYBOARD, ActivePanel.TRANSLATE, ActivePanel.RESIZE -> null
                             }
 
-                            ActivePanel.CLIPBOARD -> {
-                                topBarContent()
-                                ClipboardPanel(
-                                    settings = settings,
-                                    items = clipboardItems,
-                                    onPaste = { item ->
-                                        commitTextFromPanel(item.text)
-                                        activePanel = ActivePanel.KEYBOARD
-                                    },
-                                    onTogglePin = { item -> clipboardRepository.togglePin(item.id) },
-                                    onDelete = { item -> clipboardRepository.deleteItem(item.id) },
-                                    onClearUnpinned = { clipboardRepository.clearUnpinned() },
-                                    onBack = { activePanel = ActivePanel.KEYBOARD },
-                                )
+                        if (nonKeyboardPanelContent != null) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(settings.activeTheme.toolbarBg)
+                                    .windowInsetsPadding(WindowInsets.navigationBars),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                                        .background(settings.activeTheme.panelSurface),
+                                ) {
+                                    topBarContent()
+                                    nonKeyboardPanelContent()
+                                    KeyboardBottomNavRow(
+                                        theme = settings.activeTheme,
+                                        isVoiceListening = isVoiceListening,
+                                        onHideKeyboard = { requestHideSelf(0) },
+                                        onGlobeTap = { cycleLanguageLayout() },
+                                        onGlobeLongPress = {
+                                            getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
+                                        },
+                                        onVoiceClick = ::toggleVoiceTyping,
+                                    )
+                                }
                             }
-
-                            ActivePanel.EMOJI -> {
-                                topBarContent()
-                                EmojiPanel(
-                                    settings = settings,
-                                    onEmojiSelected = { emoji ->
-                                        commitTextFromPanel(emoji)
-                                        val updatedRecents = (listOf(emoji) + settings.recentEmojis)
-                                            .distinct()
-                                            .take(32)
-                                        serviceScope.launch { preferences.setRecentEmojis(updatedRecents) }
-                                    },
-                                    onSkinToneSelected = { tone ->
-                                        serviceScope.launch { preferences.setSelectedSkinTone(tone) }
-                                    },
-                                    onBackspace = { handleKeyAction(KeyAction.Backspace) },
-                                    onBack = { activePanel = ActivePanel.KEYBOARD },
-                                )
-                            }
-
-                            ActivePanel.STICKER -> {
-                                topBarContent()
-                                StickerPanel(
-                                    settings = settings,
-                                    stickers = stickerRepository.catalog,
-                                    onSelectSticker = { sticker ->
-                                        commitSticker(sticker)
-                                        activePanel = ActivePanel.KEYBOARD
-                                    },
-                                    onBack = { activePanel = ActivePanel.DRAWER },
-                                )
-                            }
-
-                            ActivePanel.GIF -> {
-                                topBarContent()
-                                GifPanel(
-                                    settings = settings,
-                                    gifRepository = gifRepository,
-                                    onSelectGif = { gif ->
-                                        commitGif(gif)
-                                        activePanel = ActivePanel.KEYBOARD
-                                    },
-                                    onBack = { activePanel = ActivePanel.DRAWER },
-                                )
-                            }
-
-                            ActivePanel.TEXT_EDIT -> {
-                                topBarContent()
-                                TextEditPanel(
-                                    settings = settings,
-                                    isSelectActive = isShiftSelectActive,
-                                    onToggleSelect = { isShiftSelectActive = !isShiftSelectActive },
-                                    onMoveKey = ::performTextEditMove,
-                                    onSelectAll = ::performSelectAll,
-                                    onCut = ::performCut,
-                                    onCopy = ::performCopy,
-                                    onPaste = ::performPaste,
-                                    onBack = { activePanel = ActivePanel.DRAWER },
-                                )
-                            }
+                        } else {
+                            when (activePanel) {
 
                             ActivePanel.KEYBOARD, ActivePanel.TRANSLATE, ActivePanel.RESIZE -> {
                                 TypewriterKeyboardUI(
@@ -395,6 +457,8 @@ class TypewriterImeService :
                                     },
                                 )
                             }
+                            else -> Unit
+                        }
                         }
                     }
                 }
@@ -426,7 +490,14 @@ class TypewriterImeService :
                 activePanel = ActivePanel.KEYBOARD
             }
             ToolbarShortcut.TRANSLATE -> {
-                activePanel = if (activePanel == ActivePanel.TRANSLATE) ActivePanel.KEYBOARD else ActivePanel.TRANSLATE
+                if (activePanel == ActivePanel.TRANSLATE) {
+                    translateInputText = ""
+                    activePanel = ActivePanel.KEYBOARD
+                } else {
+                    val selected = currentInputConnection?.getSelectedText(0)?.toString()?.trim().orEmpty()
+                    translateInputText = selected
+                    activePanel = ActivePanel.TRANSLATE
+                }
             }
             ToolbarShortcut.UNDO -> performUndo()
             ToolbarShortcut.SETTINGS -> openAppSettings()
@@ -492,6 +563,7 @@ class TypewriterImeService :
         activePanel = ActivePanel.KEYBOARD
         isShiftSelectActive = false
         currentWord = ""
+        translateInputText = ""
         currentEnterAction = resolveEnterAction(editorInfo)
         rawImeAction = resolveRawImeAction(editorInfo)
         if (shiftState == ShiftState.SHIFT_ONCE) {
@@ -935,6 +1007,8 @@ class TypewriterImeService :
         val currentSettings = settingsFlow.value
         val ic = currentInputConnection
 
+        val isTranslating = activePanel == ActivePanel.TRANSLATE
+
         when (action) {
             is KeyAction.Text -> {
                 soundEngine.playKeystroke(
@@ -943,17 +1017,21 @@ class TypewriterImeService :
                     currentSettings.volume,
                 )
                 hapticManager.performKeyTap(currentSettings.hapticStrength)
-                val selected = ic?.getSelectedText(0)?.toString().orEmpty()
-                ic?.commitText(action.value, 1)
-                if (selected.isNotEmpty()) {
-                    undoManager.recordReplace(selected, action.value)
+                if (isTranslating) {
+                    translateInputText += action.value
                 } else {
-                    undoManager.recordCommit(action.value)
-                }
-                if (action.value.length == 1 && (action.value[0].isLetterOrDigit() || action.value[0] == '\'')) {
-                    currentWord += action.value
-                } else {
-                    currentWord = ""
+                    val selected = ic?.getSelectedText(0)?.toString().orEmpty()
+                    ic?.commitText(action.value, 1)
+                    if (selected.isNotEmpty()) {
+                        undoManager.recordReplace(selected, action.value)
+                    } else {
+                        undoManager.recordCommit(action.value)
+                    }
+                    if (action.value.length == 1 && (action.value[0].isLetterOrDigit() || action.value[0] == '\'')) {
+                        currentWord += action.value
+                    } else {
+                        currentWord = ""
+                    }
                 }
                 if (action.isLetter && shiftState == ShiftState.SHIFT_ONCE) {
                     shiftState = ShiftState.LOWERCASE
@@ -977,9 +1055,13 @@ class TypewriterImeService :
                     currentSettings.volume,
                 )
                 hapticManager.performKeyTap(currentSettings.hapticStrength)
-                ic?.commitText(" ", 1)
-                undoManager.recordCommit(" ", forceNewEntry = true)
-                currentWord = ""
+                if (isTranslating) {
+                    translateInputText += " "
+                } else {
+                    ic?.commitText(" ", 1)
+                    undoManager.recordCommit(" ", forceNewEntry = true)
+                    currentWord = ""
+                }
             }
 
             KeyAction.Backspace -> {
@@ -989,16 +1071,24 @@ class TypewriterImeService :
                     volume = currentSettings.volume,
                 )
                 hapticManager.performModifierTap(currentSettings.hapticStrength)
-                val selected = ic?.getSelectedText(0)?.toString()
-                if (!selected.isNullOrEmpty()) {
-                    ic.commitText("", 1)
-                    undoManager.recordDelete(selected)
-                    currentWord = ""
+                if (isTranslating) {
+                    if (translateInputText.isNotEmpty()) {
+                        val cpCount = translateInputText.codePointCount(0, translateInputText.length)
+                        val endIdx = translateInputText.offsetByCodePoints(0, cpCount - 1)
+                        translateInputText = translateInputText.substring(0, endIdx)
+                    }
                 } else {
-                    val before = ic?.getTextBeforeCursor(1, 0)?.toString().orEmpty()
-                    ic?.deleteSurroundingTextInCodePoints(1, 0)
-                    if (before.isNotEmpty()) undoManager.recordDelete(before)
-                    refreshCurrentWordFromEditor()
+                    val selected = ic?.getSelectedText(0)?.toString()
+                    if (!selected.isNullOrEmpty()) {
+                        ic.commitText("", 1)
+                        undoManager.recordDelete(selected)
+                        currentWord = ""
+                    } else {
+                        val before = ic?.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+                        ic?.deleteSurroundingTextInCodePoints(1, 0)
+                        if (before.isNotEmpty()) undoManager.recordDelete(before)
+                        refreshCurrentWordFromEditor()
+                    }
                 }
             }
 
@@ -1049,7 +1139,18 @@ class TypewriterImeService :
                     currentSettings.volume,
                 )
                 hapticManager.performCarriageReturn(currentSettings.hapticStrength)
-                if (currentEnterAction == ImeEnterAction.NEWLINE || rawImeAction == EditorInfo.IME_ACTION_NONE) {
+                if (isTranslating && translateInputText.isNotBlank()) {
+                    val source = translateInputText.trim()
+                    val srcLang = translateSourceLang
+                    val dstLang = translateTargetLang
+                    translateInputText = ""
+                    activePanel = ActivePanel.KEYBOARD
+                    serviceScope.launch {
+                        val res = translatorRepository.translate(source, srcLang, dstLang)
+                        commitTextFromPanel(res.translatedText.ifBlank { source })
+                        emitStatusToast("Translated")
+                    }
+                } else if (currentEnterAction == ImeEnterAction.NEWLINE || rawImeAction == EditorInfo.IME_ACTION_NONE) {
                     ic?.commitText("\n", 1)
                     undoManager.recordCommit("\n", forceNewEntry = true)
                 } else {

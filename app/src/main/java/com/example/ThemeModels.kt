@@ -320,8 +320,7 @@ enum class KeyboardLanguageLayout(
 ) {
     EN_QWERTY("en_qwerty", "EN", "English (QWERTY)", "ENGLISH"),
     EN_AZERTY("en_azerty", "AZ", "English / French (AZERTY)", "AZERTY"),
-    HI_TRANSLIT("hi_translit", "हि", "Hindi (देवनागरी)", "हिन्दी"),
-    OR_TRANSLIT("or_translit", "ଓଡ଼ି", "Odia (ଓଡ଼ିଆ)", "ଓଡ଼ିଆ");
+    HI_TRANSLIT("hi_translit", "हि", "Hindi (देवनागरी)", "हिन्दी");
 
     fun next(): KeyboardLanguageLayout {
         val list = entries
@@ -341,7 +340,6 @@ enum class TranslateLanguage(
 ) {
     ENGLISH("en", "English", "EN"),
     HINDI("hi", "Hindi", "HI"),
-    ODIA("or", "Odia", "OR"),
     SPANISH("es", "Spanish", "ES"),
     FRENCH("fr", "French", "FR");
 }

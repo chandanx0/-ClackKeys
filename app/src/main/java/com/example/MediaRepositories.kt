@@ -8,10 +8,18 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import androidx.core.content.FileProvider
+import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Generates crisp local vintage/typewriter-themed PNG stickers into cacheDir/stickers/ and exposes
@@ -201,12 +209,14 @@ class OfflineFallbackGifRepository(private val context: Context) : GifRepository
 }
 
 /**
- * Clean translation repository interface wired for Google ML Kit on-device translation drop-in,
- * backed by an instant local phrase dictionary so the Translate bar works immediately offline.
+ * Hybrid live + offline translation repository.
+ * Tries fast HTTPS translation endpoints first (no API key required) with an in-memory LRU cache,
+ * and falls back cleanly to an expanded local Hindi/Spanish/French dictionary when offline.
  */
 data class TranslationResult(
     val translatedText: String,
     val isOfflineFallback: Boolean,
+    val foundOfflineMatch: Boolean = true,
 )
 
 interface TranslatorRepository {
@@ -219,33 +229,83 @@ interface TranslatorRepository {
 
 class OfflineTranslatorRepository : TranslatorRepository {
 
+    private val cache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 200
+    }
+
     private val phrases: Map<Pair<TranslateLanguage, String>, String> = mapOf(
-        // Hindi
+        // Hindi — greetings, everyday conversation & common words
         (TranslateLanguage.HINDI to "hello") to "नमस्ते",
         (TranslateLanguage.HINDI to "hi") to "नमस्ते",
+        (TranslateLanguage.HINDI to "hey") to "अरे",
+        (TranslateLanguage.HINDI to "namaste") to "नमस्ते",
         (TranslateLanguage.HINDI to "thank you") to "धन्यवाद",
+        (TranslateLanguage.HINDI to "thank you very much") to "बहुत बहुत धन्यवाद",
         (TranslateLanguage.HINDI to "thanks") to "धन्यवाद",
         (TranslateLanguage.HINDI to "good morning") to "सुप्रभात",
+        (TranslateLanguage.HINDI to "good afternoon") to "शुभ दोपहर",
+        (TranslateLanguage.HINDI to "good evening") to "शुभ संध्या",
         (TranslateLanguage.HINDI to "good night") to "शुभ रात्रि",
         (TranslateLanguage.HINDI to "how are you") to "आप कैसे हैं?",
+        (TranslateLanguage.HINDI to "i am fine") to "मैं ठीक हूँ",
+        (TranslateLanguage.HINDI to "what is your name") to "आपका नाम क्या है?",
+        (TranslateLanguage.HINDI to "my name is") to "मेरा नाम है",
+        (TranslateLanguage.HINDI to "nice to meet you") to "आपसे मिलकर खुशी हुई",
+        (TranslateLanguage.HINDI to "where are you") to "आप कहाँ हैं?",
+        (TranslateLanguage.HINDI to "where are you from") to "आप कहाँ से हैं?",
+        (TranslateLanguage.HINDI to "what are you doing") to "आप क्या कर रहे हैं?",
+        (TranslateLanguage.HINDI to "i love you") to "मैं तुमसे प्यार करता हूँ",
+        (TranslateLanguage.HINDI to "i miss you") to "मुझे तुम्हारी याद आती है",
+        (TranslateLanguage.HINDI to "see you soon") to "जल्द मिलेंगे",
+        (TranslateLanguage.HINDI to "see you later") to "बाद में मिलते हैं",
+        (TranslateLanguage.HINDI to "take care") to "अपना ख्याल रखना",
+        (TranslateLanguage.HINDI to "have a good day") to "आपका दिन शुभ हो",
+        (TranslateLanguage.HINDI to "congratulations") to "बधाई हो",
+        (TranslateLanguage.HINDI to "happy birthday") to "जन्मदिन मुबारक हो",
+        (TranslateLanguage.HINDI to "welcome") to "स्वागत है",
+        (TranslateLanguage.HINDI to "excuse me") to "माफ़ कीजिए",
+        (TranslateLanguage.HINDI to "sorry") to "माफ़ कीजिए",
+        (TranslateLanguage.HINDI to "please") to "कृपया",
         (TranslateLanguage.HINDI to "yes") to "हाँ",
         (TranslateLanguage.HINDI to "no") to "नहीं",
-        (TranslateLanguage.HINDI to "please") to "कृपया",
-        (TranslateLanguage.HINDI to "sorry") to "माफ़ कीजिए",
         (TranslateLanguage.HINDI to "ok") to "ठीक है",
-        // Odia
-        (TranslateLanguage.ODIA to "hello") to "ନମସ୍କାର",
-        (TranslateLanguage.ODIA to "hi") to "ନମସ୍କାର",
-        (TranslateLanguage.ODIA to "thank you") to "ଧନ୍ୟବାଦ",
-        (TranslateLanguage.ODIA to "thanks") to "ଧନ୍ୟବାଦ",
-        (TranslateLanguage.ODIA to "good morning") to "ସୁପ୍ରଭାତ",
-        (TranslateLanguage.ODIA to "good night") to "ଶୁଭ ରାତ୍ରି",
-        (TranslateLanguage.ODIA to "how are you") to "ଆପଣ କେମିତି ଅଛନ୍ତି?",
-        (TranslateLanguage.ODIA to "yes") to "ହଁ",
-        (TranslateLanguage.ODIA to "no") to "ନା",
-        (TranslateLanguage.ODIA to "please") to "ଦୟାକରି",
-        (TranslateLanguage.ODIA to "sorry") to "କ୍ଷମା କରିବେ",
-        (TranslateLanguage.ODIA to "ok") to "ଠିକ୍ ଅଛି",
+        (TranslateLanguage.HINDI to "okay") to "ठीक है",
+        (TranslateLanguage.HINDI to "good") to "अच्छा",
+        (TranslateLanguage.HINDI to "very good") to "बहुत अच्छा",
+        (TranslateLanguage.HINDI to "bad") to "बुरा",
+        (TranslateLanguage.HINDI to "help") to "मदद",
+        (TranslateLanguage.HINDI to "help me") to "मेरी मदद करो",
+        (TranslateLanguage.HINDI to "water") to "पानी",
+        (TranslateLanguage.HINDI to "food") to "खाना",
+        (TranslateLanguage.HINDI to "home") to "घर",
+        (TranslateLanguage.HINDI to "friend") to "दोस्त",
+        (TranslateLanguage.HINDI to "brother") to "भाई",
+        (TranslateLanguage.HINDI to "sister") to "बहन",
+        (TranslateLanguage.HINDI to "mother") to "माँ",
+        (TranslateLanguage.HINDI to "father") to "पिता",
+        (TranslateLanguage.HINDI to "family") to "परिवार",
+        (TranslateLanguage.HINDI to "love") to "प्यार",
+        (TranslateLanguage.HINDI to "time") to "समय",
+        (TranslateLanguage.HINDI to "today") to "आज",
+        (TranslateLanguage.HINDI to "tomorrow") to "कल",
+        (TranslateLanguage.HINDI to "yesterday") to "कल",
+        (TranslateLanguage.HINDI to "now") to "अभी",
+        (TranslateLanguage.HINDI to "later") to "बाद में",
+        (TranslateLanguage.HINDI to "come") to "आओ",
+        (TranslateLanguage.HINDI to "go") to "जाओ",
+        (TranslateLanguage.HINDI to "stop") to "रुको",
+        (TranslateLanguage.HINDI to "wait") to "इंतज़ार करो",
+        (TranslateLanguage.HINDI to "call me") to "मुझे कॉल करो",
+        (TranslateLanguage.HINDI to "bye") to "अलविदा",
+        (TranslateLanguage.HINDI to "goodbye") to "अलविदा",
+        (TranslateLanguage.HINDI to "i understand") to "मैं समझ गया",
+        (TranslateLanguage.HINDI to "i don't understand") to "मुझे समझ नहीं आया",
+        (TranslateLanguage.HINDI to "how much") to "कितना",
+        (TranslateLanguage.HINDI to "why") to "क्यों",
+        (TranslateLanguage.HINDI to "what") to "क्या",
+        (TranslateLanguage.HINDI to "when") to "कब",
+        (TranslateLanguage.HINDI to "where") to "कहाँ",
+        (TranslateLanguage.HINDI to "who") to "कौन",
         // Spanish
         (TranslateLanguage.SPANISH to "hello") to "Hola",
         (TranslateLanguage.SPANISH to "hi") to "Hola",
@@ -278,35 +338,168 @@ class OfflineTranslatorRepository : TranslatorRepository {
         text: String,
         source: TranslateLanguage,
         target: TranslateLanguage,
-    ): TranslationResult = withContext(Dispatchers.Default) {
+    ): TranslationResult {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || source == target) {
-            return@withContext TranslationResult(trimmed, isOfflineFallback = true)
+            return TranslationResult(trimmed, isOfflineFallback = false, foundOfflineMatch = true)
         }
 
-        val normalized = trimmed.lowercase().trimEnd('.', '!', '?')
-        val directMatch = phrases[target to normalized]
+        val normalized = trimmed.lowercase().trimEnd('.', '!', '?', '।')
+        val cacheKey = "${source.code}|${target.code}|$normalized"
+
+        synchronized(cache) {
+            cache[cacheKey]?.let { cached ->
+                return TranslationResult(cached, isOfflineFallback = false, foundOfflineMatch = true)
+            }
+        }
+
+        // 1. Live translation over HTTPS (handles any word or sentence in Hindi/Spanish/French)
+        val liveTranslated = withContext(Dispatchers.IO) {
+            translateViaGoogleGtx(trimmed, source, target)
+                ?: translateViaMyMemory(trimmed, source, target)
+        }
+        if (!liveTranslated.isNullOrBlank()) {
+            synchronized(cache) {
+                cache[cacheKey] = liveTranslated
+            }
+            return TranslationResult(liveTranslated, isOfflineFallback = false, foundOfflineMatch = true)
+        }
+
+        // 2. Offline exact dictionary fallback (English -> target)
+        val directMatch = if (source == TranslateLanguage.ENGLISH) {
+            phrases[target to normalized]
+        } else {
+            null
+        }
         if (directMatch != null) {
-            return@withContext TranslationResult(directMatch, isOfflineFallback = true)
+            return TranslationResult(directMatch, isOfflineFallback = true, foundOfflineMatch = true)
         }
 
-        // Reverse lookup when translating back to English from the offline dictionary.
+        // 3. Offline reverse lookup (Hindi/Spanish/French -> English)
         if (target == TranslateLanguage.ENGLISH) {
             val reverse = phrases.entries.firstOrNull { (key, value) ->
-                key.first == source && value.lowercase().trimEnd('.', '!', '?') == normalized
+                key.first == source && value.lowercase().trimEnd('.', '!', '?', '।') == normalized
             }?.key?.second
             if (reverse != null) {
-                return@withContext TranslationResult(
+                return TranslationResult(
                     reverse.replaceFirstChar { it.uppercase() },
                     isOfflineFallback = true,
+                    foundOfflineMatch = true,
                 )
             }
         }
 
-        TranslationResult(
-            translatedText = "$trimmed [${target.shortLabel}]",
+        // 4. Offline word-by-word fallback when multi-word phrase isn't cached
+        if (source == TranslateLanguage.ENGLISH && trimmed.contains(' ')) {
+            val words = normalized.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            var matchedAny = false
+            val translatedWords = words.map { w ->
+                val hit = phrases[target to w]
+                if (hit != null) {
+                    matchedAny = true
+                    hit
+                } else {
+                    w
+                }
+            }
+            if (matchedAny) {
+                return TranslationResult(
+                    translatedText = translatedWords.joinToString(" "),
+                    isOfflineFallback = true,
+                    foundOfflineMatch = true,
+                )
+            }
+        }
+
+        // Never append fake "[HI]" tags — return original text and flag offline miss honestly
+        return TranslationResult(
+            translatedText = trimmed,
             isOfflineFallback = true,
+            foundOfflineMatch = false,
         )
+    }
+
+    private fun translateViaGoogleGtx(
+        text: String,
+        source: TranslateLanguage,
+        target: TranslateLanguage,
+    ): String? {
+        var connection: HttpURLConnection? = null
+        return try {
+            val encoded = URLEncoder.encode(text, "UTF-8")
+            val endpoint = "https://translate.googleapis.com/translate_a/single" +
+                "?client=gtx&sl=${source.code}&tl=${target.code}&dt=t&q=$encoded"
+            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4000
+                readTimeout = 5000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
+            val body = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use {
+                it.readText()
+            }
+            val root = JSONArray(body)
+            val segments = root.optJSONArray(0) ?: return null
+            val out = StringBuilder()
+            for (i in 0 until segments.length()) {
+                val seg = segments.optJSONArray(i)
+                val part = seg?.optString(0).orEmpty()
+                out.append(part)
+            }
+            out.toString().trim().takeIf { it.isNotEmpty() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun translateViaMyMemory(
+        text: String,
+        source: TranslateLanguage,
+        target: TranslateLanguage,
+    ): String? {
+        var connection: HttpURLConnection? = null
+        return try {
+            val encoded = URLEncoder.encode(text, "UTF-8")
+            val endpoint = "https://api.mymemory.translated.net/get" +
+                "?q=$encoded&langpair=${source.code}|${target.code}"
+            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4000
+                readTimeout = 5000
+                setRequestProperty("Accept", "application/json")
+            }
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
+            val body = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use {
+                it.readText()
+            }
+            val json = JSONObject(body)
+            if (json.optInt("responseStatus", 0) != 200) return null
+            val translated = json.optJSONObject("responseData")
+                ?.optString("translatedText")
+                ?.trim()
+                .orEmpty()
+            if (
+                translated.isEmpty() ||
+                translated.contains("MYMEMORY WARNING", ignoreCase = true) ||
+                translated.contains("INVALID LANGUAGE PAIR", ignoreCase = true)
+            ) {
+                null
+            } else {
+                translated
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
     }
 }
 

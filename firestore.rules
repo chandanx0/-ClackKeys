@@ -1,0 +1,108 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidNumber(value, minVal, maxVal) {
+      return (value is int || value is float) && value >= minVal && value <= maxVal;
+    }
+
+    function isValidKeyboardSettings(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.userId == request.auth.uid &&
+             data.themeId is string &&
+             data.themeId.size() <= 32 &&
+             data.themeId in ['minimal_chrome', 'vintage_brass', 'classic_noir', 'retro_mint'] &&
+             data.soundPack is string &&
+             data.soundPack.size() <= 32 &&
+             data.soundPack in ['classic', 'heavy_brass', 'soft_retro', 'silent'] &&
+             isValidNumber(data.volume, 0.0, 1.0) &&
+             data.hapticStrength is string &&
+             data.hapticStrength.size() <= 16 &&
+             data.hapticStrength in ['off', 'light', 'medium', 'heavy'] &&
+             data.showMechanicalLevers is bool &&
+             isValidNumber(data.keyboardHeightDp, 180.0, 340.0) &&
+             data.oneHandedSide is string &&
+             data.oneHandedSide.size() <= 16 &&
+             data.oneHandedSide in ['off', 'left', 'right'] &&
+             data.floatingMode is bool &&
+             data.languageLayout is string &&
+             data.languageLayout.size() <= 24 &&
+             data.languageLayout in ['en_qwerty', 'en_azerty', 'hi_translit'] &&
+             data.pinnedShortcuts is list &&
+             data.pinnedShortcuts.size() >= 1 &&
+             data.pinnedShortcuts.size() <= 5 &&
+             data.pinnedShortcuts.hasOnly([
+               'clipboard', 'floating', 'translate', 'undo', 'settings',
+               'theme', 'emoji', 'sticker', 'gif', 'one_handed',
+               'text_edit', 'share', 'resize', 'next_language', 'autofill', 'feedback'
+             ]) &&
+             data.autofillStripEnabled is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && isValidId(settingId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(settingId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'themeId', 'soundPack', 'volume', 'hapticStrength',
+                         'showMechanicalLevers', 'keyboardHeightDp', 'oneHandedSide',
+                         'floatingMode', 'languageLayout', 'pinnedShortcuts',
+                         'autofillStripEnabled', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'themeId', 'soundPack', 'volume', 'hapticStrength',
+                         'showMechanicalLevers', 'keyboardHeightDp', 'oneHandedSide',
+                         'floatingMode', 'languageLayout', 'pinnedShortcuts',
+                         'autofillStripEnabled', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidKeyboardSettings(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(settingId) &&
+                       isValidKeyboardSettings(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'themeId', 'soundPack', 'volume', 'hapticStrength',
+                         'showMechanicalLevers', 'keyboardHeightDp', 'oneHandedSide',
+                         'floatingMode', 'languageLayout', 'pinnedShortcuts',
+                         'autofillStripEnabled', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(settingId);
+    }
+  }
+}

@@ -4,7 +4,6 @@
     <string name="ime_subtype_en_us">English (QWERTY)</string>
     <string name="ime_subtype_en_azerty">English / French (AZERTY)</string>
     <string name="ime_subtype_hi_in">Hindi (हिंदी)</string>
-    <string name="ime_subtype_or_in">Odia (ଓଡ଼ିଆ)</string>
     <string name="onboarding_title">Keyboard Setup</string>
     <string name="onboarding_step_enable">Enable ClackKeys</string>
     <string name="onboarding_step_select">Select as Default</string>
@@ -42,5 +41,13 @@
     <string name="cd_open_drawer">Open feature drawer</string>
     <string name="cd_close_drawer">Close feature drawer</string>
     <string name="share_app_message">Try ClackKeys — a tactile vintage mechanical typewriter keyboard with spring-loaded chrome keys, steel levers, custom haptics, and a full productivity toolbar.</string>
+    <string name="section_cloud_sync">Cloud Backup</string>
+    <string name="cloud_sync_title">Sync Keyboard Preferences</string>
+    <string name="cloud_sync_privacy_note">Syncs themes, sounds, haptics, and toolbar layout only. Keystrokes, clipboard, and passwords stay on-device.</string>
+    <string name="btn_sign_in_google">Sign in with Google</string>
+    <string name="btn_sign_out">Sign out</string>
+    <string name="btn_backup_now">Back Up</string>
+    <string name="btn_restore_backup">Restore</string>
+    <string name="btn_delete_backup">Delete Cloud Backup</string>
     <string name="feedback_email_subject">ClackKeys Typewriter Keyboard Feedback</string>
 </resources>

@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "KeyboardCloudSettings": {
+      "title": "Keyboard Cloud Settings",
+      "description": "Synced non-sensitive ClackKeys keyboard preferences owned by a signed-in user. Never stores keystrokes, clipboard history, or passwords.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "themeId": {
+          "type": "string",
+          "enum": ["minimal_chrome", "vintage_brass", "classic_noir", "retro_mint"],
+          "description": "Selected mechanical typewriter theme key."
+        },
+        "soundPack": {
+          "type": "string",
+          "enum": ["classic", "heavy_brass", "soft_retro", "silent"],
+          "description": "Selected acoustic engine sound pack key."
+        },
+        "volume": {
+          "type": "number",
+          "description": "Master typing volume from 0.0 to 1.0."
+        },
+        "hapticStrength": {
+          "type": "string",
+          "enum": ["off", "light", "medium", "heavy"],
+          "description": "Selected keystroke haptic strength key."
+        },
+        "showMechanicalLevers": {
+          "type": "boolean",
+          "description": "Whether recessed steel typebars animate on keystrokes."
+        },
+        "keyboardHeightDp": {
+          "type": "number",
+          "description": "Preferred keyboard height in dp (180.0 to 340.0)."
+        },
+        "oneHandedSide": {
+          "type": "string",
+          "enum": ["off", "left", "right"],
+          "description": "One-handed docking preference."
+        },
+        "floatingMode": {
+          "type": "boolean",
+          "description": "Whether floating keyboard mode is enabled."
+        },
+        "languageLayout": {
+          "type": "string",
+          "enum": ["en_qwerty", "en_azerty", "hi_translit"],
+          "description": "Active keyboard language layout key."
+        },
+        "pinnedShortcuts": {
+          "type": "array",
+          "description": "1 to 5 pinned toolbar shortcut storage keys."
+        },
+        "autofillStripEnabled": {
+          "type": "boolean",
+          "description": "Whether inline autofill chips appear in the toolbar strip."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "themeId",
+        "soundPack",
+        "volume",
+        "hapticStrength",
+        "showMechanicalLevers",
+        "keyboardHeightDp",
+        "oneHandedSide",
+        "floatingMode",
+        "languageLayout",
+        "pinnedShortcuts",
+        "autofillStripEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/KeyboardCloudSettings"
+      },
+      "description": "Per-user synced ClackKeys preferences (no keystrokes or clipboard content)."
+    }
+  }
+}

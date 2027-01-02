@@ -1036,17 +1036,6 @@ private fun buildKeyboardRows(
                 enterAction = enterAction,
                 idPrefix = "hi",
             )
-            KeyboardLanguageLayout.OR_TRANSLIT -> buildIndicRows(
-                row1 = listOf("ଅ", "ଆ", "ଇ", "ଈ", "ଉ", "ଊ", "ଏ", "ଐ", "ଓ", "ଔ"),
-                row2 = listOf("କ", "ଖ", "ଗ", "ଘ", "ଚ", "ଛ", "ଜ", "ଝ", "ଟ", "ଠ"),
-                row3 = listOf("ତ", "ଥ", "ଦ", "ଧ", "ନ", "ପ", "ମ"),
-                row3Secondary = isUpper,
-                altRow1 = listOf("ା", "ି", "ୀ", "ୁ", "ୂ", "େ", "ୈ", "ୋ", "ୌ", "ଂ"),
-                altRow2 = listOf("ଡ", "ଢ", "ଣ", "ଫ", "ବ", "ଭ", "ଯ", "ର", "ଲ", "ୱ"),
-                altRow3 = listOf("ଶ", "ଷ", "ସ", "ହ", "ଳ", "କ୍ଷ", "୍"),
-                enterAction = enterAction,
-                idPrefix = "or",
-            )
         }
 
         KeyboardLayer.SYMBOLS_PRIMARY -> listOf(

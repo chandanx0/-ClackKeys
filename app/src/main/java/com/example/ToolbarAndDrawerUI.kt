@@ -965,14 +965,14 @@ fun EmojiPanel(
                         color = if (selected) theme.toolbarAccentPillBg else Color.Transparent,
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable { selectedCategory = cat }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .clickable { selectedCategory = cat },
                     ) {
                         Text(
                             text = cat.label,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (selected) theme.toolbarAccentIcon else theme.toolbarIcon.copy(alpha = 0.72f),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     }
                 }
@@ -983,6 +983,7 @@ fun EmojiPanel(
             columns = GridCells.Fixed(8),
             verticalArrangement = Arrangement.spacedBy(2.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
+            contentPadding = PaddingValues(bottom = 4.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -1029,6 +1030,7 @@ fun StickerPanel(
             columns = GridCells.Fixed(2),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 4.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -1136,6 +1138,7 @@ fun GifPanel(
             columns = GridCells.Fixed(2),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 4.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -1186,15 +1189,48 @@ fun GifPanel(
 fun TranslateBarPanel(
     settings: KeyboardSettings,
     translatorRepository: TranslatorRepository,
+    inputText: String,
+    sourceLang: TranslateLanguage,
+    targetLang: TranslateLanguage,
+    onSourceLangChange: (TranslateLanguage) -> Unit,
+    onTargetLangChange: (TranslateLanguage) -> Unit,
+    onInputTextChange: (String) -> Unit,
     onInsertTranslation: (String) -> Unit,
+    onPasteFromClipboard: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     val theme = settings.activeTheme
     val scope = rememberCoroutineScope()
-    var sourceLang by remember { mutableStateOf(TranslateLanguage.ENGLISH) }
-    var targetLang by remember { mutableStateOf(TranslateLanguage.HINDI) }
-    var inputText by remember { mutableStateOf("") }
     var resultText by remember { mutableStateOf("") }
+    var isTranslating by remember { mutableStateOf(false) }
+    var isOfflineMode by remember { mutableStateOf(false) }
+    var foundOfflineMatch by remember { mutableStateOf(true) }
+    var showCursor by remember { mutableStateOf(true) }
+
+    // Blink cursor inside the IME-captured translation input bar
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            delay(530L)
+            showCursor = !showCursor
+        }
+    }
+
+    // Live-translate with short debounce so typing feels responsive without spamming the network
+    LaunchedEffect(inputText, sourceLang, targetLang) {
+        if (inputText.isBlank()) {
+            resultText = ""
+            isTranslating = false
+            foundOfflineMatch = true
+            return@LaunchedEffect
+        }
+        isTranslating = true
+        delay(260L)
+        val res = translatorRepository.translate(inputText, sourceLang, targetLang)
+        resultText = res.translatedText
+        isOfflineMode = res.isOfflineFallback
+        foundOfflineMatch = res.foundOfflineMatch
+        isTranslating = false
+    }
 
     Column(
         modifier = Modifier
@@ -1216,7 +1252,11 @@ fun TranslateBarPanel(
                         .clip(RoundedCornerShape(10.dp))
                         .clickable {
                             val list = TranslateLanguage.entries
-                            sourceLang = list[(sourceLang.ordinal + 1) % list.size]
+                            val next = list[(sourceLang.ordinal + 1) % list.size]
+                            if (next == targetLang) {
+                                onTargetLangChange(sourceLang)
+                            }
+                            onSourceLangChange(next)
                         },
                 ) {
                     Text(
@@ -1230,8 +1270,8 @@ fun TranslateBarPanel(
                 IconButton(
                     onClick = {
                         val tmp = sourceLang
-                        sourceLang = targetLang
-                        targetLang = tmp
+                        onSourceLangChange(targetLang)
+                        onTargetLangChange(tmp)
                     },
                 ) {
                     Icon(
@@ -1248,7 +1288,11 @@ fun TranslateBarPanel(
                         .clip(RoundedCornerShape(10.dp))
                         .clickable {
                             val list = TranslateLanguage.entries
-                            targetLang = list[(targetLang.ordinal + 1) % list.size]
+                            val next = list[(targetLang.ordinal + 1) % list.size]
+                            if (next == sourceLang) {
+                                onSourceLangChange(targetLang)
+                            }
+                            onTargetLangChange(next)
                         },
                 ) {
                     Text(
@@ -1260,52 +1304,176 @@ fun TranslateBarPanel(
                     )
                 }
             }
-            Text(
-                text = "Offline pack",
-                fontSize = 10.sp,
-                color = theme.toolbarIcon.copy(alpha = 0.6f),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = theme.toolbarPillBg,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onPasteFromClipboard),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentPaste,
+                        contentDescription = "Paste text to translate",
+                        tint = theme.toolbarIcon,
+                        modifier = Modifier
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                            .size(14.dp),
+                    )
+                }
+                Text(
+                    text = when {
+                        isTranslating -> "Translating…"
+                        inputText.isNotBlank() && isOfflineMode -> "Offline"
+                        else -> "Live"
+                    },
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (!isTranslating && inputText.isNotBlank() && !isOfflineMode) {
+                        Color(0xFF1F6E54)
+                    } else {
+                        theme.toolbarIcon.copy(alpha = 0.65f)
+                    },
+                )
+            }
         }
 
+        // Direct IME-captured input field: keystrokes from ClackKeys type straight into here
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            CompactSearchBar(
-                theme = theme,
-                query = inputText,
-                placeholder = "Type phrase (e.g. hello, thank you)…",
-                onQueryChange = { inputText = it },
-                modifier = Modifier.weight(1f),
-            )
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = theme.toolbarPillBg,
+                border = BorderStroke(1.3.dp, theme.previewAccent),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .testTag("translate_input_box"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Translate,
+                        contentDescription = null,
+                        tint = theme.previewAccent,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        val cursor = if (showCursor) "|" else " "
+                        if (inputText.isEmpty()) {
+                            Text(
+                                text = "${cursor}Type below to translate…",
+                                fontSize = 12.sp,
+                                color = theme.toolbarIcon.copy(alpha = 0.55f),
+                                maxLines = 1,
+                            )
+                        } else {
+                            Text(
+                                text = "$inputText$cursor",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = theme.toolbarIcon,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (inputText.isNotEmpty()) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear translate input",
+                            tint = theme.toolbarIcon.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable { onInputTextChange("") },
+                        )
+                    }
+                }
+            }
+
             Button(
                 onClick = {
-                    scope.launch {
-                        val res = translatorRepository.translate(inputText, sourceLang, targetLang)
-                        resultText = res.translatedText
-                        if (res.translatedText.isNotBlank()) {
-                            onInsertTranslation(res.translatedText)
+                    val toTranslate = inputText.trim()
+                    if (toTranslate.isNotEmpty()) {
+                        scope.launch {
+                            isTranslating = true
+                            val res = translatorRepository.translate(toTranslate, sourceLang, targetLang)
+                            val finalOut = res.translatedText.ifBlank { toTranslate }
+                            isTranslating = false
+                            onInsertTranslation(finalOut)
+                            onInputTextChange("")
+                            onClose()
                         }
                     }
                 },
+                enabled = inputText.isNotBlank() && !isTranslating,
                 colors = ButtonDefaults.buttonColors(containerColor = theme.toolbarAccentPillBg),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier.testTag("translate_insert_button"),
             ) {
-                Text(text = "Insert", fontSize = 12.sp, color = theme.toolbarAccentIcon)
+                Text(text = if (isTranslating) "…" else "Insert", fontSize = 12.sp, color = theme.toolbarAccentIcon)
             }
         }
 
-        if (resultText.isNotBlank()) {
-            Text(
-                text = "Last: $resultText",
-                fontFamily = CourierPrimeFontFamily,
-                fontSize = 11.sp,
-                color = theme.toolbarIcon.copy(alpha = 0.78f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        if (resultText.isNotBlank() || isTranslating) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = theme.toolbarAccentPillBg.copy(alpha = 0.12f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = !isTranslating && resultText.isNotBlank()) {
+                        onInsertTranslation(resultText)
+                        onInputTextChange("")
+                        onClose()
+                    },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = when {
+                            isTranslating && resultText.isBlank() -> "Translating to ${targetLang.displayName}…"
+                            !foundOfflineMatch && isOfflineMode -> "$resultText  (connect for full translation)"
+                            else -> resultText
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = theme.toolbarIcon,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!isTranslating && foundOfflineMatch) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Tap to insert",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = theme.previewAccent,
+                        )
+                    }
+                }
+            }
         }
     }
 }
